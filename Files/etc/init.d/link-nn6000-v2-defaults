@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+# 兜底初始化：若首次开机时无线配置尚未生成，则先 wifi detect 再应用默认设置
+START=99
+
+start() {
+	[ -f /etc/.link_nn6000_v2_done ] && return 0
+
+	if ! uci show wireless 2>/dev/null | grep -q '\.mode='; then
+		wifi detect > /etc/config/wireless 2>/dev/null || true
+	fi
+
+	/usr/bin/link-nn6000-v2-apply
+	touch /etc/.link_nn6000_v2_done
+	wifi reload >/dev/null 2>&1 || /etc/init.d/network restart >/dev/null 2>&1 || true
+}

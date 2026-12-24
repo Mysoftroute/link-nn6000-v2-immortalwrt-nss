@@ -1,0 +1,14 @@
+## Link NN6000 v2 — ImmortalWrt NSS 硬件加速固件
+
+- 源码：VIKINGYFY/immortalwrt（内核 6.18，锁定提交见标题），Qualcomm NSS 全加速（有线 + Wi-Fi 卸载）
+- 设备：qualcommax/ipq60xx，profile/device：`link_nn6000-v2`
+- 主题：MaoFan（猫点饭），已设为默认，仪表盘概览显示 NSS 硬件加速状态；状态→概览显示 NSS 负载与硬件卸载流数
+- 功能：luci-app-cpufreq（CPU 调频）、luci-app-upnp
+- 默认管理地址：10.0.0.1；默认 Wi-Fi：SSID `link` / 密码 `password007`
+
+### 刷机包选择
+- `*-squashfs-sysupgrade.bin`：已刷 ImmortalWrt / OpenWrt，在 LuCI「系统 → 备份/升级」保留配置升级
+- `*-squashfs-factory.bin`：从原厂系统或第三方 U-Boot 刷入
+
+### 下载后保存到本地
+下载所需 `.bin` 及 `sha256sums.txt`，保存到桌面 `6` 文件夹（`C:\Users\Administrator\Desktop\6`），并核对 SHA256。

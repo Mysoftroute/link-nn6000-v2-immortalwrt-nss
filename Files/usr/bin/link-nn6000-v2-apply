@@ -1,0 +1,40 @@
+#!/bin/sh
+# Link NN6000 v2 默认设置：管理地址 / Wi-Fi / MaoFan 主题 / cpufreq / UPnP
+# 仅在首次开机或手动执行时运行，后续开机不会覆盖用户配置
+
+# 1. 管理地址 10.0.0.1/24
+uci -q set network.lan.ipaddr='10.0.0.1'
+uci -q set network.lan.netmask='255.255.255.0'
+
+# 2. 默认 MaoFan 主题与简体中文
+uci -q set luci.themes.Maofan='/luci-static/maofan'
+uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+uci -q set luci.main.lang='zh_cn'
+
+# 3. Wi-Fi：所有 AP 接口统一 SSID=link、密码=password007、开启
+for s in $(uci show wireless 2>/dev/null | sed -n 's/^\(wireless\.[^.]*\)\.mode=.*/\1/p' | sort -u); do
+	uci -q set "${s}.ssid=link"
+	uci -q set "${s}.encryption=psk2"
+	uci -q set "${s}.key=password007"
+	uci -q set "${s}.disabled=0"
+	uci -q set "${s}.network=lan"
+done
+
+# 4. 启用 UPnP（miniupnpd）
+uci -q set upnp.config.enabled='1'
+uci -q set upnp.config.enable_upnp='1'
+uci -q set upnp.config.enable_natpmp='1'
+
+# 5. 确保 NSS ECM 自动加速模式
+[ -f /etc/config/ecm ] && uci -q set ecm.global.acceleration_engine='auto'
+
+uci commit network
+uci commit wireless
+uci commit luci
+uci commit upnp
+[ -f /etc/config/ecm ] && uci commit ecm
+
+/etc/init.d/miniupnpd enable >/dev/null 2>&1 || true
+/etc/init.d/cpufreq enable >/dev/null 2>&1 || true
+
+exit 0

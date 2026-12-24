@@ -1,0 +1,4 @@
+#!/bin/sh
+# 首次开机默认设置（在 MaoFan 主题 30-luci-theme-maofan 之后执行）
+/usr/bin/link-nn6000-v2-apply
+exit 0

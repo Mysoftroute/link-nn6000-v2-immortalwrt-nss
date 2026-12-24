@@ -1,0 +1,18 @@
+{
+	"luci-mod-status-index": {
+		"description": "Grant LuCI status overview access to NSS usage",
+		"read": {
+			"ubus": {
+				"nss_status": [ "get" ]
+			}
+		}
+	},
+	"luci-app-maofan": {
+		"description": "Grant MaoFan dashboard access to NSS usage",
+		"read": {
+			"ubus": {
+				"nss_status": [ "get" ]
+			}
+		}
+	}
+}

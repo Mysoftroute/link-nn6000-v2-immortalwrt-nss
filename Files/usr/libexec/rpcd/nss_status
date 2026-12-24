@@ -1,0 +1,67 @@
+#!/bin/sh
+# rpcd 插件：NSS 使用情况采集（ubus call nss_status get）
+# 供 LuCI 状态→概览页显示，也可命令行直接调用
+
+nss_collect() {
+	NSS_STATE="未加载"
+	NSS_LOAD="-"
+	NSS_FW="-"
+	ECM_FLOWS="0"
+	ECM_DB="-"
+
+	if [ -d /sys/module/qca_nss_drv ] || [ -d /sys/module/qca_nss_ppe ]; then
+		NSS_STATE="运行中"
+	fi
+	if [ -f /sys/bus/platform/devices/39000000.nss/state ]; then
+		grep -q 'ready=1' /sys/bus/platform/devices/39000000.nss/state 2>/dev/null \
+			&& NSS_STATE="就绪 (ready=1)"
+	fi
+	if [ -f /sys/module/qca_nss_drv/version ]; then
+		NSS_FW="$(head -n1 /sys/module/qca_nss_drv/version 2>/dev/null | tr -d '"\\')"
+	fi
+
+	# NSS CPU 负载：从 debugfs 提取百分数（平均 / 峰值）
+	if [ -r /sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi ]; then
+		NSS_LOAD="$(awk '
+			/%/ {
+				n = split($0, a, /[^0-9%]+/)
+				for (i = 1; i <= n; i++)
+					if (a[i] ~ /^[0-9]+%$/) vals[++c] = a[i]
+			}
+			END {
+				if (c >= 1) printf "平均 %s", vals[1]
+				if (c >= 2) printf " / 峰值 %s", vals[2]
+				if (c == 0) printf "-"
+			}
+		' /sys/kernel/debug/qca-nss-drv/stats/cpu_load_ubi 2>/dev/null)"
+	fi
+
+	# 硬件卸载（HW_OFFLOAD）连接数
+	if [ -r /proc/net/nf_conntrack ]; then
+		ECM_FLOWS="$(grep -c '\[HW_OFFLOAD\]' /proc/net/nf_conntrack 2>/dev/null || echo 0)"
+	fi
+	if [ -r /sys/kernel/debug/ecm/ecm_db/ecm_db_count ]; then
+		ECM_DB="$(head -n1 /sys/kernel/debug/ecm/ecm_db/ecm_db_count 2>/dev/null | tr -cd '0-9')"
+		[ -n "$ECM_DB" ] || ECM_DB="-"
+	fi
+
+	ECM_SESSIONS=0
+	[ "$ECM_DB" = "-" ] || ECM_SESSIONS="$ECM_DB"
+
+	SUMMARY="NSS ${NSS_STATE} | 负载 ${NSS_LOAD} | 硬件卸载流 ${ECM_FLOWS}"
+	[ "$ECM_DB" = "-" ] || SUMMARY="${SUMMARY} | ECM 会话 ${ECM_DB}"
+
+	printf '{"state":"%s","load":"%s","firmware":"%s","hw_offload_flows":%s,"ecm_sessions":%s,"summary":"%s"}\n' \
+		"$NSS_STATE" "$NSS_LOAD" "$NSS_FW" "$ECM_FLOWS" "$ECM_SESSIONS" "$SUMMARY"
+}
+
+case "$1" in
+	list)
+		echo '{ "get": {} }'
+	;;
+	call)
+		case "$2" in
+			get) nss_collect ;;
+		esac
+	;;
+esac

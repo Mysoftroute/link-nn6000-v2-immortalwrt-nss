@@ -1,0 +1,7 @@
+#!/bin/sh
+# 命令行查看 NSS 使用情况（与 LuCI 概览页同一数据源）
+if command -v ubus >/dev/null 2>&1 && ubus call nss_status get >/dev/null 2>&1; then
+	ubus call nss_status get
+else
+	/usr/libexec/rpcd/nss_status call get
+fi
