@@ -1,0 +1,228 @@
+# Link NN6000 v2 — ImmortalWrt NSS 硬件加速固件云编译
+# 触发方式：Actions → Build Link NN6000 v2 ImmortalWrt-NSS → Run workflow
+# 产物：immortalwrt-qualcommax-ipq60xx-link_nn6000-v2-squashfs-{sysupgrade,factory}.bin
+name: Build Link NN6000 v2 ImmortalWrt-NSS
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release 标签（留空则自动生成）'
+        required: false
+        default: ''
+
+env:
+  UPSTREAM_REPO: "https://github.com/VIKINGYFY/immortalwrt"
+  UPSTREAM_BACKUP_REPO: "https://github.com/shookgao/immortalwrt"
+  UPSTREAM_COMMIT: "87b57bffcc954cfa3de9516eaee8524289f99d18"
+  MAOFAN_REPO: "https://github.com/huladabang/luci-theme-maofan.git"
+  MAOFAN_REF: "main"
+  FW_VERSION: "1.0.0"
+  DEVICE: "link_nn6000-v2"
+  TARGET_DIR: "qualcommax/ipq60xx"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-link-nn6000-v2
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 编译 Link NN6000 v2 (NSS + MaoFan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: "2G"
+
+    steps:
+      - name: Checkout 本配置仓库
+        uses: actions/checkout@v4
+
+      - name: 释放磁盘空间
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af
+          df -h /
+
+      - name: 安装编译依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
+            intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libncursesw5-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm \
+            lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c \
+            rsync scons squashfs-tools subversion swig texinfo uglifyjs unzip vim wget \
+            xmlto xxd zlib1g-dev zstd
+
+      - name: 拉取 ImmortalWrt NSS 源码（锁定版本）
+        run: |
+          git init openwrt
+          cd openwrt
+          git remote add origin "$UPSTREAM_REPO"
+          if ! git fetch --depth=1 origin "$UPSTREAM_COMMIT"; then
+            echo "==> 上游漂浮提交不可用，切换到备份镜像"
+            git remote set-url origin "$UPSTREAM_BACKUP_REPO"
+            git fetch --depth=1 origin "$UPSTREAM_COMMIT"
+          fi
+          git checkout FETCH_HEAD
+          echo "==> 源码版本: ${UPSTREAM_COMMIT:0:7} ($(git log -1 --format=%ci))"
+
+      - name: 更新并安装 feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 集成 MaoFan 主题源码包
+        run: |
+          git clone --depth=1 -b "$MAOFAN_REF" "$MAOFAN_REPO" "$GITHUB_WORKSPACE/maofan"
+          mkdir -p openwrt/package/maofan
+          cp -a maofan/packages/. openwrt/package/maofan/
+          for p in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            test -f "openwrt/package/maofan/$p/Makefile" || { echo "缺少 MaoFan 包: $p"; exit 1; }
+          done
+          echo "==> MaoFan 四个源码包集成完成"
+
+      - name: 注入默认设置、MAC 原厂化与 LuCI NSS 概览补丁
+        run: |
+          chmod +x Scripts/setup.sh Scripts/patch_luci_nss.py
+          ./Scripts/setup.sh "$PWD/openwrt"
+
+      - name: 恢复源码包缓存
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: dl-nss-${{ env.UPSTREAM_COMMIT }}
+          restore-keys: dl-nss-
+
+      - name: 恢复编译缓存
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-nss-${{ env.UPSTREAM_COMMIT }}
+          restore-keys: ccache-nss-
+
+      - name: 恢复工具链缓存
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/staging_dir/toolchain-*
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostpkg
+          key: toolchain-nss-${{ env.UPSTREAM_COMMIT }}
+          restore-keys: toolchain-nss-
+
+      - name: 刷新工具链时间戳
+        run: |
+          shopt -s nullglob
+          for d in openwrt/staging_dir/toolchain-* openwrt/staging_dir/host openwrt/staging_dir/hostpkg; do
+            [ -d "$d" ] && sudo find "$d" -exec touch {} +
+          done
+          ls -d openwrt/staging_dir/* 2>/dev/null || echo "==> 首次全量编译"
+
+      - name: 生成编译配置 .config
+        run: |
+          cd openwrt
+          cat ../Config/device.config > .config
+          cat ../Config/common.config >> .config
+          make defconfig
+          echo "==> 关键配置自检"
+          for k in \
+            CONFIG_TARGET_qualcommax_ipq60xx=y \
+            CONFIG_TARGET_DEVICE_qualcommax_ipq60xx_DEVICE_link_nn6000-v2=y \
+            CONFIG_NSS_DRV_WIFIOFFLOAD_ENABLE=y \
+            CONFIG_PACKAGE_kmod-qca-nss-ecm=y \
+            CONFIG_PACKAGE_nss-firmware=y \
+            CONFIG_PACKAGE_luci-theme-maofan=y \
+            CONFIG_PACKAGE_luci-app-maofan=y \
+            CONFIG_PACKAGE_maofan-data=y \
+            CONFIG_PACKAGE_luci-app-cpufreq=y \
+            CONFIG_PACKAGE_luci-app-upnp=y \
+            CONFIG_LUCI_LANG_zh_Hans=y; do
+            grep -qF "$k" .config || { echo "!! 配置缺失: $k"; exit 1; }
+          done
+          grep 'CONFIG_TARGET_DEVICE' .config
+          echo "==> 配置自检通过"
+
+      - name: 下载源码包
+        run: |
+          cd openwrt
+          make download -j8
+          make download -j1 V=s
+
+      - name: 编译固件
+        run: |
+          cd openwrt
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: 无线 BDF、NSS 与主题组件自检
+        run: |
+          cd openwrt
+          P="bin/targets/${TARGET_DIR}"
+          MANIFEST="${P}/openwrt-qualcommax-ipq60xx-link_nn6000-v2.manifest"
+          [ -f "$MANIFEST" ] || MANIFEST="$(ls ${P}/*.manifest | head -n1)"
+          echo "==> 检查 manifest: $MANIFEST"
+          for pkg in \
+            ipq-wifi-link_nn6000 \
+            kmod-qca-nss-ecm \
+            kmod-qca-nss-drv \
+            kmod-qca-nss-dp \
+            nss-firmware \
+            luci-theme-maofan \
+            luci-app-maofan \
+            maofan-data \
+            luci-app-cpufreq \
+            luci-app-upnp; do
+            grep -q "$pkg" "$MANIFEST" || { echo "!! 固件缺少必要组件: $pkg"; exit 1; }
+          done
+          echo "==> BDF / NSS / MaoFan / cpufreq / UPnP 自检通过"
+
+      - name: 整理产物与校验和
+        run: |
+          cd "openwrt/bin/targets/${TARGET_DIR}"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp -f *link_nn6000-v2*squashfs-sysupgrade.bin *link_nn6000-v2*squashfs-factory.bin \
+            "$GITHUB_WORKSPACE/output/"
+          cd "$GITHUB_WORKSPACE/output"
+          sha256sum ./*.bin > sha256sums.txt
+          ls -lh
+
+      - name: 上传 Actions 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImmortalWrt-NSS-link_nn6000-v2
+          path: output/*
+          if-no-files-found: error
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATE="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          UP_SHA="${UPSTREAM_COMMIT:0:7}"
+          TAG="${{ github.event.inputs.tag }}"
+          [ -n "$TAG" ] || TAG="link-nn6000-v2-${DATE}-${UP_SHA}"
+          TITLE="ImmortalWrt-NSS v${FW_VERSION} for Link NN6000 v2 (${UP_SHA}, ${DATE})"
+          NOTES="$(cat "$GITHUB_WORKSPACE/Config/release_notes.txt")"
+          gh release delete "$TAG" --yes --cleanup-asset || true
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" || true
+          if gh release create "$TAG" output/* --title "$TITLE" --notes "$NOTES" --latest; then
+            echo "==> Release 已发布: $TAG"
+          else
+            gh release upload "$TAG" output/* --clobber
+            gh release edit "$TAG" --latest --title "$TITLE" --notes "$NOTES"
+            echo "==> Release 已更新: $TAG"
+          fi
